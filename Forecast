@@ -1,0 +1,541 @@
+import React, { useState, useEffect } from 'react';
+import { initializeApp } from 'firebase/app';
+import { 
+  getAuth, 
+  signInAnonymously, 
+  signInWithCustomToken, 
+  onAuthStateChanged 
+} from 'firebase/auth';
+import { 
+  getFirestore, 
+  doc, 
+  onSnapshot, 
+  setDoc
+} from 'firebase/firestore';
+import { 
+  Cloud, 
+  Sun, 
+  CloudRain, 
+  Wind, 
+  Droplets, 
+  Calendar, 
+  Clock, 
+  Edit3, 
+  Save, 
+  X,
+  MapPin,
+  CheckCircle2,
+  Type,
+  Lock,
+  ShieldCheck,
+  AlertCircle
+} from 'lucide-react';
+
+// --- Firebase Configuration & Initialization ---
+const firebaseConfig = JSON.parse(__firebase_config);
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'weather-liquid-glass-v2';
+
+const REQUIRED_PASSWORD = "BajaBlasted";
+
+const generateInitialData = () => {
+  const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  const todayIndex = new Date().getDay();
+  
+  const daily = Array.from({ length: 5 }, (_, i) => ({
+    id: `day-${i}`,
+    day: days[(todayIndex + i) % 7],
+    high: 70 + Math.floor(Math.random() * 12),
+    low: 50 + Math.floor(Math.random() * 8),
+    wind: 4 + Math.floor(Math.random() * 12),
+    precip: Math.floor(Math.random() * 30),
+    summary: "A beautiful day with clear visibility and mild conditions.",
+    condition: i % 3 === 0 ? 'Sunny' : 'Partly Cloudy'
+  }));
+
+  const hourly = Array.from({ length: 24 }, (_, i) => ({
+    id: `hour-${i}`,
+    time: `${(new Date().getHours() + i) % 24}:00`,
+    temp: 62 + Math.floor(Math.random() * 18),
+    precip: Math.floor(Math.random() * 15)
+  }));
+
+  return { daily, hourly, activeDayId: 'day-0' };
+};
+
+export default function App() {
+  const [user, setUser] = useState(null);
+  const [weatherData, setWeatherData] = useState(null);
+  const [isEditing, setIsEditing] = useState(false);
+  const [loading, setLoading] = useState(true);
+  
+  // Auth Challenge State
+  const [showPassPrompt, setShowPassPrompt] = useState(false);
+  const [passInput, setPassInput] = useState("");
+  const [passError, setPassError] = useState(false);
+
+  // View State (Local dashboard view)
+  const [viewDayIndex, setViewDayIndex] = useState(0);
+
+  // Editor State
+  const [editDayIndex, setEditDayIndex] = useState(0);
+  const [editHourIndex, setEditHourIndex] = useState(0);
+
+  useEffect(() => {
+    const initAuth = async () => {
+      try {
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
+        }
+      } catch (err) {
+        console.error("Authentication failed:", err);
+      }
+    };
+    initAuth();
+    const unsubscribe = onAuthStateChanged(auth, setUser);
+    return () => unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'globalData', 'current');
+    
+    const unsubscribe = onSnapshot(docRef, (docSnap) => {
+      if (docSnap.exists()) {
+        const data = docSnap.data();
+        setWeatherData(data);
+        const activeIdx = data.daily.findIndex(d => d.id === data.activeDayId);
+        if (activeIdx !== -1) setViewDayIndex(activeIdx);
+      } else {
+        const initial = generateInitialData();
+        setDoc(docRef, initial);
+        setWeatherData(initial);
+      }
+      setLoading(false);
+    }, (error) => {
+      console.error("Firestore sync error:", error);
+      setLoading(false);
+    });
+
+    return () => unsubscribe();
+  }, [user]);
+
+  const handleUpdateWeather = async (newData) => {
+    if (!user) return;
+    const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'globalData', 'current');
+    try {
+      await setDoc(docRef, newData);
+      setIsEditing(false);
+    } catch (err) {
+      console.error("Failed to save forecast:", err);
+    }
+  };
+
+  const updateDailyField = (index, field, value) => {
+    const next = {...weatherData};
+    next.daily[index][field] = value;
+    setWeatherData(next);
+  };
+
+  const updateHourlyField = (index, field, value) => {
+    const next = {...weatherData};
+    next.hourly[index][field] = value;
+    setWeatherData(next);
+  };
+
+  const setGlobalActiveDay = (id) => {
+    const next = {...weatherData};
+    next.activeDayId = id;
+    setWeatherData(next);
+  };
+
+  const handleOpenEditor = () => {
+    if (isEditing) {
+        setIsEditing(false);
+    } else {
+        setShowPassPrompt(true);
+    }
+  };
+
+  const verifyPassword = (e) => {
+    e.preventDefault();
+    if (passInput === REQUIRED_PASSWORD) {
+        setPassError(false);
+        setPassInput("");
+        setShowPassPrompt(false);
+        setIsEditing(true);
+    } else {
+        setPassError(true);
+    }
+  };
+
+  if (loading || !weatherData) {
+    return (
+      <div className="min-h-screen bg-[#020617] flex items-center justify-center text-white">
+        <div className="flex flex-col items-center">
+          <div className="w-12 h-12 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mb-4"></div>
+          <p className="text-blue-400 font-medium tracking-widest uppercase text-xs">Syncing Sky State...</p>
+        </div>
+      </div>
+    );
+  }
+
+  const currentViewDay = weatherData.daily[viewDayIndex];
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-[#020617] via-[#0a192f] to-[#1e293b] text-white font-sans overflow-x-hidden p-4 md:p-8">
+      <div className="fixed inset-0 overflow-hidden pointer-events-none opacity-20">
+        <div className="absolute top-[-10%] left-[-10%] w-[60%] h-[60%] bg-blue-700 rounded-full blur-[140px] animate-pulse"></div>
+        <div className="absolute bottom-[-10%] right-[-10%] w-[50%] h-[50%] bg-cyan-700 rounded-full blur-[120px] animate-pulse delay-1000"></div>
+      </div>
+
+      <main className="max-w-4xl mx-auto relative z-10 space-y-6 pb-20">
+        <header className="flex justify-between items-end mb-8 px-2">
+          <div>
+            <div className="flex items-center gap-2 mb-1">
+              <MapPin size={14} className="text-blue-400" />
+              <p className="text-blue-400/80 font-bold uppercase text-[10px] tracking-widest">Atmosphere Station</p>
+            </div>
+            <h1 className="text-3xl font-bold tracking-tight text-white/90">Weather Hub</h1>
+          </div>
+          <button 
+            onClick={handleOpenEditor}
+            className={`flex items-center gap-2 px-5 py-2.5 border rounded-2xl backdrop-blur-xl transition-all text-sm font-medium ${
+                isEditing 
+                ? 'bg-red-500/10 border-red-500/20 text-red-400' 
+                : 'bg-white/5 border-white/10 text-white hover:bg-white/10'
+            }`}
+          >
+            {isEditing ? <X size={16} /> : <Lock size={14} className="opacity-50" />}
+            {isEditing ? 'Close' : 'Manage Forecast'}
+          </button>
+        </header>
+
+        <section className="relative p-8 rounded-[2.5rem] border border-white/20 bg-white/5 backdrop-blur-3xl shadow-2xl overflow-hidden group">
+          <div className="absolute top-0 left-0 w-full h-[1px] bg-gradient-to-r from-transparent via-blue-400/40 to-transparent"></div>
+          <div className="grid md:grid-cols-2 gap-8 items-center">
+            <div className="space-y-4">
+              <div className="flex items-center gap-3">
+                <Calendar className="text-blue-400" size={18} />
+                <span className="text-lg font-bold tracking-wide">
+                   {currentViewDay.day} 
+                   {currentViewDay.id === weatherData.activeDayId && <span className="ml-2 px-2 py-0.5 bg-blue-500/20 text-blue-400 text-[10px] rounded-full uppercase tracking-tighter">Default</span>}
+                </span>
+              </div>
+              <div className="flex items-center gap-8">
+                <span className="text-8xl font-black bg-clip-text text-transparent bg-gradient-to-b from-white to-blue-200">
+                  {currentViewDay.high}°
+                </span>
+                <div className="space-y-1">
+                  <p className="text-blue-200 text-2xl font-light">{currentViewDay.condition}</p>
+                  <p className="text-white/40 text-sm">Low: {currentViewDay.low}°</p>
+                </div>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              <StatCard icon={<Wind size={18}/>} label="Wind" value={`${currentViewDay.wind} mph`} />
+              <StatCard icon={<Droplets size={18}/>} label="Precip" value={`${currentViewDay.precip}%`} />
+            </div>
+          </div>
+          <div className="mt-8 pt-6 border-t border-white/10 text-white/70 leading-relaxed text-lg italic">
+            "{currentViewDay.summary}"
+          </div>
+        </section>
+
+        <section className="space-y-4">
+          <div className="flex items-center gap-2 px-2">
+            <Clock size={16} className="text-blue-400" />
+            <h2 className="text-xs font-bold uppercase tracking-[0.2em] text-white/50">Hourly Detail</h2>
+          </div>
+          <div className="flex overflow-x-auto pb-4 gap-4 no-scrollbar -mx-4 px-4">
+            {weatherData.hourly.map((h) => (
+              <div key={h.id} className="min-w-[90px] flex-shrink-0 flex flex-col items-center p-5 bg-white/5 border border-white/10 rounded-3xl backdrop-blur-xl transition-all hover:border-blue-500/30">
+                <span className="text-[10px] text-white/30 mb-3 font-medium uppercase">{h.time}</span>
+                <div className="text-2xl font-bold mb-3">{h.temp}°</div>
+                <div className="flex items-center gap-1 px-2 py-1 bg-blue-500/10 rounded-full text-blue-300">
+                  <Droplets size={10} className="text-blue-400" />
+                  <span className="text-[10px] font-bold">{h.precip}%</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="space-y-4">
+          <div className="flex items-center gap-2 px-2">
+            <Calendar size={16} className="text-blue-400" />
+            <h2 className="text-xs font-bold uppercase tracking-[0.2em] text-white/50">Change View Day</h2>
+          </div>
+          <div className="grid grid-cols-5 gap-3">
+            {weatherData.daily.map((day, idx) => (
+              <button 
+                key={day.id} 
+                onClick={() => setViewDayIndex(idx)}
+                className={`flex flex-col items-center p-4 rounded-3xl border transition-all duration-300 ${
+                  viewDayIndex === idx 
+                    ? 'bg-blue-600 border-blue-400 shadow-xl shadow-blue-900/40 scale-105' 
+                    : 'bg-white/5 border-white/10 hover:bg-white/10'
+                }`}
+              >
+                <span className={`text-[10px] font-bold uppercase mb-2 ${viewDayIndex === idx ? 'text-white' : 'text-white/40'}`}>
+                  {day.day.substring(0, 3)}
+                </span>
+                <div className="mb-2">
+                   {getWeatherIcon(day.condition, 18)}
+                </div>
+                <span className="text-sm font-black">{day.high}°</span>
+              </button>
+            ))}
+          </div>
+        </section>
+
+        {/* PASSWORD PROMPT MODAL */}
+        {showPassPrompt && (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-[#020617]/95 backdrop-blur-md">
+            <div className="bg-[#0f172a] border border-white/10 rounded-[2rem] p-8 w-full max-w-sm shadow-2xl animate-in fade-in zoom-in duration-200">
+                <div className="flex flex-col items-center text-center space-y-4">
+                    <div className="w-16 h-16 bg-blue-500/10 rounded-full flex items-center justify-center text-blue-400 mb-2">
+                        <ShieldCheck size={32} />
+                    </div>
+                    <h3 className="text-xl font-bold">Authorized Access Only</h3>
+                    <p className="text-sm text-white/40">Enter the security key to modify station forecast data.</p>
+                    
+                    <form onSubmit={verifyPassword} className="w-full space-y-4">
+                        <div className="relative">
+                            <input 
+                                autoFocus
+                                type="password"
+                                value={passInput}
+                                onChange={(e) => {
+                                    setPassInput(e.target.value);
+                                    setPassError(false);
+                                }}
+                                placeholder="Security Key"
+                                className={`w-full bg-white/5 border ${passError ? 'border-red-500 ring-1 ring-red-500/20' : 'border-white/10 focus:border-blue-500'} rounded-xl px-5 py-3.5 text-center text-white outline-none transition-all placeholder:text-white/10`}
+                            />
+                            {passError && (
+                                <div className="absolute -bottom-6 left-0 right-0 flex items-center justify-center gap-1.5 text-[10px] text-red-400 font-bold uppercase tracking-widest">
+                                    <AlertCircle size={10} /> Incorrect Password
+                                </div>
+                            )}
+                        </div>
+                        <div className="flex gap-2 pt-2">
+                            <button 
+                                type="button"
+                                onClick={() => {
+                                    setShowPassPrompt(false);
+                                    setPassInput("");
+                                    setPassError(false);
+                                }}
+                                className="flex-1 py-3.5 bg-white/5 hover:bg-white/10 rounded-xl text-xs font-bold transition-all"
+                            >
+                                Cancel
+                            </button>
+                            <button 
+                                type="submit"
+                                className="flex-1 py-3.5 bg-blue-600 hover:bg-blue-500 rounded-xl text-xs font-bold transition-all shadow-lg shadow-blue-600/20"
+                            >
+                                Unlock
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+          </div>
+        )}
+
+        {isEditing && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#020617]/90 backdrop-blur-xl">
+            <div className="bg-[#0f172a] border border-white/20 rounded-[2.5rem] w-full max-w-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
+              <div className="p-6 border-b border-white/10 flex justify-between items-center bg-white/5">
+                <div className="flex items-center gap-3">
+                  <Edit3 size={20} className="text-blue-400" />
+                  <h3 className="text-xl font-bold tracking-tight">Weather Lab</h3>
+                </div>
+                <button onClick={() => setIsEditing(false)} className="p-2 hover:bg-white/10 rounded-full transition-colors text-white/50 hover:text-white"><X size={20}/></button>
+              </div>
+
+              <div className="p-6 overflow-y-auto space-y-8 flex-1 custom-scrollbar">
+                <div className="space-y-3">
+                  <div className="flex justify-between items-center">
+                    <label className="text-[10px] text-blue-400 font-bold uppercase tracking-widest ml-1">Select Day to Edit</label>
+                    {weatherData.activeDayId === weatherData.daily[editDayIndex].id ? (
+                      <span className="flex items-center gap-1 text-[10px] text-green-400 font-bold uppercase tracking-widest">
+                        <CheckCircle2 size={12} /> Active Default
+                      </span>
+                    ) : (
+                      <button 
+                        onClick={() => setGlobalActiveDay(weatherData.daily[editDayIndex].id)}
+                        className="text-[10px] text-white/40 hover:text-blue-400 font-bold uppercase tracking-widest transition-colors"
+                      >
+                        Set as Active Default
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex gap-2 overflow-x-auto no-scrollbar pb-2">
+                    {weatherData.daily.map((day, idx) => (
+                      <button
+                        key={day.id}
+                        onClick={() => setEditDayIndex(idx)}
+                        className={`px-5 py-3 rounded-2xl text-xs font-bold whitespace-nowrap transition-all border ${
+                          editDayIndex === idx 
+                            ? 'bg-blue-600 border-blue-400 text-white shadow-lg shadow-blue-900/40' 
+                            : 'bg-white/5 border-white/10 text-white/40 hover:bg-white/10'
+                        }`}
+                      >
+                        {day.day}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="pt-4 space-y-6">
+                  <div className="space-y-2">
+                    <label className="text-[10px] text-blue-400 font-bold uppercase tracking-widest ml-1 flex items-center gap-1.5">
+                      <Type size={12} /> Rename This Day
+                    </label>
+                    <input 
+                      type="text"
+                      value={weatherData.daily[editDayIndex].day}
+                      placeholder="e.g. Friday"
+                      onChange={(e) => updateDailyField(editDayIndex, 'day', e.target.value)}
+                      className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-blue-500 transition-all font-medium"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                    <EditField label="High" type="number" value={weatherData.daily[editDayIndex].high} onChange={(v) => updateDailyField(editDayIndex, 'high', parseInt(v))} />
+                    <EditField label="Low" type="number" value={weatherData.daily[editDayIndex].low} onChange={(v) => updateDailyField(editDayIndex, 'low', parseInt(v))} />
+                    <EditField label="Wind" type="number" value={weatherData.daily[editDayIndex].wind} onChange={(v) => updateDailyField(editDayIndex, 'wind', parseInt(v))} />
+                    <EditField label="Precip" type="number" value={weatherData.daily[editDayIndex].precip} onChange={(v) => updateDailyField(editDayIndex, 'precip', parseInt(v))} />
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="text-[10px] text-blue-400 font-bold uppercase tracking-widest ml-1">Summary Description</label>
+                    <textarea 
+                      value={weatherData.daily[editDayIndex].summary}
+                      onChange={(e) => updateDailyField(editDayIndex, 'summary', e.target.value)}
+                      rows={2}
+                      className="w-full bg-white/5 border border-white/10 rounded-2xl px-5 py-4 text-sm text-white outline-none focus:border-blue-500 transition-all resize-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="pt-6 border-t border-white/10 space-y-6">
+                  <div className="flex justify-between items-center">
+                    <label className="text-[10px] text-blue-400 font-bold uppercase tracking-widest ml-1">Hourly Data Sync</label>
+                    <span className="text-xs text-white/40 font-mono">Current: {weatherData.hourly[editHourIndex].time}</span>
+                  </div>
+                  
+                  <div className="space-y-6 bg-white/5 p-6 rounded-3xl border border-white/10">
+                    <div className="flex gap-4 items-center">
+                      <span className="text-xs text-white/40 w-12 font-bold">Hour</span>
+                      <input 
+                        type="range" 
+                        min="0" 
+                        max="23" 
+                        value={editHourIndex} 
+                        onChange={(e) => setEditHourIndex(parseInt(e.target.value))}
+                        className="flex-1 accent-blue-500"
+                      />
+                    </div>
+                    
+                    <div className="grid grid-cols-2 gap-6">
+                      <div className="space-y-2">
+                        <label className="text-[10px] text-white/30 uppercase tracking-tighter ml-1">Temp</label>
+                        <input 
+                          type="number" 
+                          value={weatherData.hourly[editHourIndex].temp} 
+                          onChange={(e) => updateHourlyField(editHourIndex, 'temp', parseInt(e.target.value) || 0)}
+                          className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white outline-none"
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <label className="text-[10px] text-white/30 uppercase tracking-tighter ml-1">Precip %</label>
+                        <input 
+                          type="number" 
+                          value={weatherData.hourly[editHourIndex].precip} 
+                          onChange={(e) => updateHourlyField(editHourIndex, 'precip', parseInt(e.target.value) || 0)}
+                          className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white outline-none"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-6 bg-white/5 border-t border-white/10">
+                <button 
+                  onClick={() => handleUpdateWeather(weatherData)}
+                  className="w-full py-4 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-[1.5rem] flex items-center justify-center gap-3 transition-all shadow-xl shadow-blue-900/40 active:scale-[0.98]"
+                >
+                  <Save size={20} />
+                  Deploy Changes
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+
+      <style>{`
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        .custom-scrollbar::-webkit-scrollbar { width: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 10px; }
+        input[type="range"] {
+          -webkit-appearance: none;
+          background: rgba(255, 255, 255, 0.1);
+          height: 4px;
+          border-radius: 5px;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+          -webkit-appearance: none;
+          height: 20px;
+          width: 20px;
+          border-radius: 50%;
+          background: #3b82f6;
+          cursor: pointer;
+          border: 3px solid #0f172a;
+        }
+      `}</style>
+    </div>
+  );
+}
+
+function EditField({ label, type, value, onChange }) {
+  return (
+    <div className="space-y-2">
+      <label className="text-[10px] text-white/30 uppercase tracking-tighter ml-1">{label}</label>
+      <input 
+        type={type}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white outline-none focus:border-blue-500/50 transition-colors"
+      />
+    </div>
+  );
+}
+
+function StatCard({ icon, label, value }) {
+  return (
+    <div className="p-4 bg-white/5 rounded-3xl border border-white/10 flex items-center gap-4 hover:bg-white/10 transition-colors">
+      <div className="p-2.5 bg-blue-500/15 rounded-2xl text-blue-400">{icon}</div>
+      <div>
+        <p className="text-[10px] font-bold uppercase tracking-widest text-white/30 mb-0.5">{label}</p>
+        <p className="text-lg font-black text-white/90">{value}</p>
+      </div>
+    </div>
+  );
+}
+
+function getWeatherIcon(condition, size = 24) {
+  const c = condition.toLowerCase();
+  if (c.includes('sunny')) return <Sun className="text-yellow-400" size={size} />;
+  if (c.includes('rain')) return <CloudRain className="text-blue-400" size={size} />;
+  return <Cloud className="text-blue-100" size={size} />;
+}
